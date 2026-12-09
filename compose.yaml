@@ -1,0 +1,5 @@
+services:
+  recorder:
+    build: .
+    stdin_open: true
+    network_mode: none

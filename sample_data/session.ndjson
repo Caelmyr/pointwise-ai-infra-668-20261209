@@ -1,0 +1,11 @@
+{"op":"standard","label":"warm","slot":"left-rail"}
+{"op":"standard","label":"cool","slot":"right-rail"}
+{"op":"alias","label":"warm","new":"warm-local"}
+{"op":"measure","reading":"a","standard":"warm-local","nominal":5,"coefficient":2}
+{"op":"measure","reading":"b","standard":"cool","nominal":5,"coefficient":2}
+{"op":"preview","ticket":"bench","reading":"c","options":["warm","cool"],"nominal":5,"coefficient":2,"wants":[["warm-check","a",0],["cool-check","b",0]]}
+{"op":"adopt","ticket":"bench"}
+{"op":"certify","label":"warm-check","left":"c","right":"a","limit":0}
+{"op":"certify","label":"cool-check","left":"c","right":"b","limit":0}
+{"op":"read","label":"warm-check"}
+{"op":"read","label":"cool-check"}
