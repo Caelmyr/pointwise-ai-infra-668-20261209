@@ -173,3 +173,91 @@ class TestCli(unittest.TestCase):
         self.assertEqual(after['shared_sources'],1)
         self.assertEqual(after['attribution'][0]['source'],['left-rail',1,'actual'])
         self.assertEqual(after['attribution'][0]['disposition'],'cancelled')
+
+    def _two_rail_setup(self):
+        return [command('standard',label='warm',slot='left'),
+                command('standard',label='cool',slot='right'),
+                command('measure',reading='a',standard='warm',nominal=5,coefficient=2),
+                command('measure',reading='b',standard='cool',nominal=5,coefficient=2)]
+
+    def _comparison_ticket(self, preference):
+        return command('preview',ticket='bench',reading='c',options=['warm','cool'],nominal=5,coefficient=2,
+                       wants=[['warm-check','a',0],['cool-check','b',0]],preferred=preference)
+
+    def test_derived_readings_keep_physical_calibration_provenance_across_restart(self):
+        setup = self._two_rail_setup()
+        derive = [command('derive',reading='d1',left='a',right='b'),
+                  command('derive',reading='d2',left='a',right='b'),
+                  command('certify',label='strict',left='d1',right='d2',limit=0)]
+        with TemporaryDirectory() as directory:
+            archive = Path(directory)/'lab.sqlite3'
+            first = terminal(setup+derive,archive)
+            self.assertTrue(first[-1]['eligible'])
+            self.assertEqual(first[-1]['range'],['0','0'])
+            reopened = terminal([command('sources',id='d1'),
+                                  command('certify',label='again',left='d1',right='d2',limit=0),
+                                  command('audit',label='strict'),
+                                  command('read',label='strict')],archive)
+        self.assertEqual(reopened[0]['physical_sources'],2)
+        self.assertEqual(reopened[0]['archive_only'],0)
+        self.assertEqual(reopened[0]['sources'],[['left',1,'actual'],['right',1,'actual']])
+        self.assertTrue(reopened[1]['eligible'])
+        self.assertEqual(reopened[1]['range'],['0','0'])
+        self.assertTrue(reopened[2]['verified'])
+        self.assertTrue(reopened[3]['found'])
+
+    def test_adopt_rechecks_current_calibrations_instead_of_replaying_preview_rod(self):
+        with TemporaryDirectory() as directory:
+            archive = Path(directory)/'lab.sqlite3'
+            terminal(self._two_rail_setup()+[self._comparison_ticket('warm'),
+                                             command('replace',standard='warm')],archive)
+            adopted = terminal([command('adopt',ticket='bench')],archive)[0]
+            self.assertTrue(adopted['installed'])
+            self.assertEqual(adopted['selected'],'cool')
+            self.assertEqual(adopted['preview'],'warm')
+            self.assertEqual(adopted['physical']['binding'],{'slot':'right','installation':1})
+            self.assertEqual(adopted['supported'],['cool-check'])
+            issued = terminal([command('certify',label='cool-check',left='c',right='b',limit=0),
+                               command('certify',label='warm-check',left='c',right='a',limit=0)],archive)
+            self.assertTrue(issued[0]['eligible'])
+            self.assertFalse(issued[1]['eligible'])
+            replayed = terminal([command('adopt',ticket='bench'),
+                                 command('adoption',id='bench')],archive)
+            self.assertTrue(replayed[0]['replay'])
+            self.assertEqual(replayed[0]['physical']['binding']['slot'],'right')
+            self.assertEqual(replayed[1]['record']['physical']['binding']['installation'],1)
+
+    def test_adopt_without_any_currently_supported_report_keeps_the_original_state(self):
+        with TemporaryDirectory() as directory:
+            archive = Path(directory)/'lab.sqlite3'
+            terminal(self._two_rail_setup()+[self._comparison_ticket('warm'),
+                                             command('replace',standard='warm'),
+                                             command('replace',standard='cool')],archive)
+            blocked = terminal([command('adopt',ticket='bench')],archive)[0]
+            self.assertFalse(blocked['installed'])
+            self.assertEqual(blocked['supported'],[])
+            inventory = terminal([command('inventory'),command('reading',id='c'),
+                                  command('adoption',id='bench')],archive)
+            self.assertEqual(inventory[0]['counts'],{'control':1,'reading':2,'ticket':1})
+            self.assertFalse(inventory[1]['found'])
+            self.assertFalse(inventory[2]['found'])
+            # once a current calibration supports a comparison again, the same ticket can be adopted
+            terminal([command('measure',reading='a2',standard='warm',nominal=5,coefficient=2)],archive)
+            retry_ticket = command('preview',ticket='second',reading='c2',options=['warm','cool'],
+                                   nominal=5,coefficient=2,wants=[['w2','a2',0]],preferred='cool')
+            retry = terminal([retry_ticket,command('adopt',ticket='second')],archive)
+            self.assertEqual(retry[1]['selected'],'warm')
+            self.assertTrue(retry[1]['installed'])
+            self.assertEqual(retry[1]['supported'],['w2'])
+
+    def test_preference_decides_between_rods_serving_the_same_number_of_reports(self):
+        with TemporaryDirectory() as directory:
+            archive = Path(directory)/'lab.sqlite3'
+            terminal(self._two_rail_setup(),archive)
+            cool = terminal([self._comparison_ticket('cool'),command('adopt',ticket='bench')],archive)
+            self.assertEqual(cool[1]['selected'],'cool')
+            warm_plan = dict(self._comparison_ticket('warm'))
+            warm_plan['ticket'] = 'other-bench'
+            warm_plan['reading'] = 'c-other'
+            warm = terminal([warm_plan],archive)
+            self.assertEqual(warm[0]['preview'],'warm')

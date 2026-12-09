@@ -2,7 +2,7 @@ from fractions import Fraction
 
 from .affine.service import Invalid, record_sources, restore
 from .fixture.service import Fixtures, read_plan
-from .reports.service import adjudicate, analyze, checks, compare_saved, derived, evaluate, explain_pair, summarize
+from .reports.service import adjudicate, analyze, checks, compare_saved, derived, evaluate, explain_pair
 from .vault.contracts import fingerprint
 
 
@@ -97,18 +97,24 @@ class Laboratory:
         stored = self.archive.require('ticket',ticket)
         plan = read_plan(stored['plan'])
         stage = self.fixtures()
-        position = stored['measurement']['preview']
-        measured = stage.capture(position,plan.capture)
+        current = analyze(stage,plan,self.get)
+        chosen = current.selected
+        if not chosen.issued:
+            return {'ticket':ticket,'installed':False,'preview':stored['measurement']['preview'],
+                    'supported':[],'selected':chosen.row(),'alternatives':[path.row() for path in current.available],
+                    'replay':False}
+        measured = stage.capture(chosen.rail_label,plan.capture)
         self.archive.save('reading',plan.capture.identifier,measured)
         supported = [name for name,report in checks(measured,plan.intents,self.get) if report.evaluation['eligible']]
-        result = {'ticket':ticket,'installed':True,'reading':plan.capture.identifier,'physical':measured,
-                  'supported':supported}
+        result = {'ticket':ticket,'installed':True,'reading':plan.capture.identifier,
+                  'selected':chosen.rail_label,'preview':stored['measurement']['preview'],
+                  'physical':measured,'supported':supported}
         self.archive.save('adoption',ticket,result)
         return {**result,'replay':False}
 
     def derive(self, name, left, right):
         signed = derived(self.get(left),self.get(right),name)
-        self.archive.save('reading',name,summarize(signed))
+        self.archive.save('reading',name,signed)
         return {'reading':name,'detail':signed}
 
     def certify(self,name,left,right,limit):
